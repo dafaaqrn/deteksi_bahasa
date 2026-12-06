@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:hand_landmarker/hand_landmarker.dart';
 import '../services/detection_log_service.dart';
+import '../services/hand_keypoint_extractor.dart';
+import '../services/sequence_normalizer.dart';
+import '../services/sign_language_classifier.dart';
+
+enum _CaptureState { idle, countdown, recording, processing, result }
 
 class CameraScreen extends StatefulWidget {
   const CameraScreen({super.key});
@@ -16,23 +21,51 @@ class _CameraScreenState extends State<CameraScreen> {
   List<CameraDescription> _cameras = [];
   int _selectedCameraIndex = 0;
   bool _isInitialized = false;
-  bool _isSwitchingCamera = false; // guard baru
+  bool _isSwitchingCamera = false;
   String? _errorMessage;
 
   HandLandmarkerPlugin? _plugin;
   StreamSubscription<List<Hand>>? _landmarkSubscription;
 
-  static const int sequenceLength = 30;
-  final List<List<double>> _frameBuffer = [];
+  final SignLanguageClassifier _classifier = SignLanguageClassifier();
+  bool _isModelLoaded = false;
 
-  // Ganti dari field biasa + setState, jadi ValueNotifier (hindari rebuild seluruh layar)
+  static const int sequenceLength = 30;
+  static const int countdownSeconds = 3;
+  // Sama seperti MIN_DETECTION_RATIO di collect_data.py: kalau tangan
+  // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
+  // dengan distribusi data yang dipakai melatih model).
+  static const double minDetectionRatio = 0.5;
+
+  final List<List<double>> _frameBuffer = [];
+  int _framesWithHandDetected = 0;
+  Timer? _countdownTimer;
+  Timer? _resultTimer;
+
   final ValueNotifier<int> _handCountNotifier = ValueNotifier(0);
+  final ValueNotifier<_CaptureState> _captureStateNotifier =
+      ValueNotifier(_CaptureState.idle);
   final ValueNotifier<int> _bufferProgressNotifier = ValueNotifier(0);
+  final ValueNotifier<int> _countdownValueNotifier = ValueNotifier(countdownSeconds);
+  final ValueNotifier<ClassificationResult?> _resultNotifier = ValueNotifier(null);
+  final ValueNotifier<String?> _captureErrorNotifier = ValueNotifier(null);
 
   @override
   void initState() {
     super.initState();
     _initCamera();
+    _loadModel();
+  }
+
+  Future<void> _loadModel() async {
+    try {
+      await _classifier.load();
+      if (!mounted) return;
+      setState(() => _isModelLoaded = true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = 'Gagal memuat model deteksi: $e');
+    }
   }
 
   Future<void> _initCamera() async {
@@ -60,10 +93,11 @@ class _CameraScreenState extends State<CameraScreen> {
   }
 
   Future<void> _startCamera(int index) async {
-    if (_isSwitchingCamera) return; // cegah proses numpuk
+    if (_isSwitchingCamera) return;
     _isSwitchingCamera = true;
 
     try {
+      _resetCapture();
       await _landmarkSubscription?.cancel();
       _landmarkSubscription = null;
       await _controller?.stopImageStream();
@@ -74,10 +108,7 @@ class _CameraScreenState extends State<CameraScreen> {
       setState(() {
         _controller = null;
         _isInitialized = false;
-        _frameBuffer.clear();
       });
-      _handCountNotifier.value = 0;
-      _bufferProgressNotifier.value = 0;
 
       final newController = CameraController(
         _cameras[index],
@@ -115,62 +146,104 @@ class _CameraScreenState extends State<CameraScreen> {
     }
   }
 
+  /// Dipanggil tiap frame kamera diproses oleh hand_landmarker, TERLEPAS
+  /// dari state capture -- supaya indikator "tangan terdeteksi" di layar
+  /// tetap hidup walau sedang idle. Tapi HANYA menambah ke buffer kalau
+  /// state == recording.
   void _onLandmarksDetected(List<Hand> hands) {
-    // Tidak pakai setState di sini -> hindari rebuild seluruh layar tiap frame
     _handCountNotifier.value = hands.length;
 
-    final featureVector = _buildFeatureVector(hands);
+    if (_captureStateNotifier.value != _CaptureState.recording) return;
+
+    final featureVector = HandKeypointExtractor.extract(hands);
     _frameBuffer.add(featureVector);
+    if (hands.isNotEmpty) _framesWithHandDetected++;
     _bufferProgressNotifier.value = _frameBuffer.length;
 
     if (_frameBuffer.length >= sequenceLength) {
       final sequence = List<List<double>>.from(_frameBuffer);
-      _frameBuffer.clear();
-      _bufferProgressNotifier.value = 0;
-      _onSequenceReady(sequence);
+      final detectionRatio = _framesWithHandDetected / sequenceLength;
+      _resetCapture();
+      _processSequence(sequence, detectionRatio);
     }
   }
 
-  List<double> _buildFeatureVector(List<Hand> hands) {
-    List<double> slotA = List.filled(21 * 3, 0.0);
-    List<double> slotB = List.filled(21 * 3, 0.0);
+  void _startDetection() {
+    if (!_isInitialized || !_isModelLoaded) return;
+    if (_captureStateNotifier.value != _CaptureState.idle) return;
 
-    if (hands.isNotEmpty) {
-      final sortedHands = List<Hand>.from(hands)
-        ..sort((a, b) => a.landmarks[0].x.compareTo(b.landmarks[0].x));
+    _captureErrorNotifier.value = null;
+    _resultNotifier.value = null;
+    _countdownValueNotifier.value = countdownSeconds;
+    _captureStateNotifier.value = _CaptureState.countdown;
 
-      if (sortedHands.isNotEmpty) {
-        slotA = _flattenLandmarks(sortedHands[0]);
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final remaining = _countdownValueNotifier.value - 1;
+      if (remaining <= 0) {
+        timer.cancel();
+        _countdownValueNotifier.value = 0;
+        _beginRecording();
+      } else {
+        _countdownValueNotifier.value = remaining;
       }
-      if (sortedHands.length >= 2) {
-        slotB = _flattenLandmarks(sortedHands[1]);
-      }
-    }
-
-    return [...slotA, ...slotB];
+    });
   }
 
-  List<double> _flattenLandmarks(Hand hand) {
-    final result = <double>[];
-    for (final lm in hand.landmarks) {
-      result.addAll([lm.x, lm.y, lm.z]);
-    }
-    return result;
+  void _beginRecording() {
+    _frameBuffer.clear();
+    _framesWithHandDetected = 0;
+    _bufferProgressNotifier.value = 0;
+    _captureStateNotifier.value = _CaptureState.recording;
   }
 
-  void _onSequenceReady(List<List<double>> sequence) {
-    // TODO: setelah model .tflite siap, panggil inference di sini, lalu:
-    //
-    //   final result = await _runInference(sequence); // -> (word, confidence)
-    //   DetectionLogService.instance.logDetection(
-    //     predictedWord: result.word,
-    //     confidence: result.confidence,
-    //   );
-    //
-    // logDetection() tidak perlu di-await (fire-and-forget) karena memang
-    // dirancang gagal diam-diam kalau backend/koneksi lagi tidak tersedia,
-    // supaya tidak mengganggu alur deteksi real-time di kamera.
-    debugPrint('Sequence siap: ${sequence.length} frame x ${sequence[0].length} fitur');
+  void _cancelDetection() {
+    _resetCapture();
+  }
+
+  void _resetCapture() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _frameBuffer.clear();
+    _framesWithHandDetected = 0;
+    _bufferProgressNotifier.value = 0;
+    _captureStateNotifier.value = _CaptureState.idle;
+  }
+
+  Future<void> _processSequence(List<List<double>> sequence, double detectionRatio) async {
+    _captureStateNotifier.value = _CaptureState.processing;
+
+    if (detectionRatio < minDetectionRatio) {
+      _captureErrorNotifier.value =
+          'Tangan kurang terdeteksi (${(detectionRatio * 100).toStringAsFixed(0)}%). '
+          'Coba lagi dengan pencahayaan lebih baik atau posisikan tangan lebih jelas.';
+      _captureStateNotifier.value = _CaptureState.idle;
+      return;
+    }
+
+    try {
+      final normalized = SequenceNormalizer.normalize(sequence);
+      final result = _classifier.classify(normalized);
+
+      // Fire-and-forget: logDetection() memang dirancang tidak melempar
+      // error, supaya kegagalan jaringan tidak mengganggu hasil di layar.
+      unawaited(DetectionLogService.instance.logDetection(
+        predictedWord: result.label,
+        confidence: result.confidence,
+      ));
+
+      _resultNotifier.value = result;
+      _captureStateNotifier.value = _CaptureState.result;
+
+      _resultTimer?.cancel();
+      _resultTimer = Timer(const Duration(seconds: 3), () {
+        if (!mounted) return;
+        _resultNotifier.value = null;
+        _captureStateNotifier.value = _CaptureState.idle;
+      });
+    } catch (e) {
+      _captureErrorNotifier.value = 'Gagal memproses deteksi: $e';
+      _captureStateNotifier.value = _CaptureState.idle;
+    }
   }
 
   void _switchCamera() {
@@ -181,12 +254,19 @@ class _CameraScreenState extends State<CameraScreen> {
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
+    _resultTimer?.cancel();
     _landmarkSubscription?.cancel();
     _controller?.stopImageStream();
     _controller?.dispose();
     _plugin?.dispose();
+    _classifier.dispose();
     _handCountNotifier.dispose();
+    _captureStateNotifier.dispose();
     _bufferProgressNotifier.dispose();
+    _countdownValueNotifier.dispose();
+    _resultNotifier.dispose();
+    _captureErrorNotifier.dispose();
     super.dispose();
   }
 
@@ -244,20 +324,127 @@ class _CameraScreenState extends State<CameraScreen> {
               child: ValueListenableBuilder<int>(
                 valueListenable: _handCountNotifier,
                 builder: (context, handCount, _) {
-                  return ValueListenableBuilder<int>(
-                    valueListenable: _bufferProgressNotifier,
-                    builder: (context, bufferCount, _) {
-                      return Text(
-                        'Tangan terdeteksi: $handCount | Frame: $bufferCount/$sequenceLength',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                  return Text(
+                    'Tangan terdeteksi: $handCount',
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  );
+                },
+              ),
+            ),
+          ),
+          // Overlay countdown / recording progress / hasil / error
+          Positioned(
+            bottom: 120,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ValueListenableBuilder<_CaptureState>(
+                valueListenable: _captureStateNotifier,
+                builder: (context, state, _) {
+                  switch (state) {
+                    case _CaptureState.countdown:
+                      return ValueListenableBuilder<int>(
+                        valueListenable: _countdownValueNotifier,
+                        builder: (context, value, _) => _OverlayBadge(
+                          text: value > 0 ? '$value' : 'Mulai!',
+                          fontSize: 48,
+                        ),
                       );
-                    },
+                    case _CaptureState.recording:
+                      return ValueListenableBuilder<int>(
+                        valueListenable: _bufferProgressNotifier,
+                        builder: (context, progress, _) => _OverlayBadge(
+                          text: 'Merekam... $progress/$sequenceLength',
+                        ),
+                      );
+                    case _CaptureState.processing:
+                      return const _OverlayBadge(text: 'Memproses...');
+                    case _CaptureState.result:
+                      return ValueListenableBuilder<ClassificationResult?>(
+                        valueListenable: _resultNotifier,
+                        builder: (context, result, _) {
+                          if (result == null) return const SizedBox.shrink();
+                          return _OverlayBadge(
+                            text: '${result.label} '
+                                '(${(result.confidence * 100).toStringAsFixed(0)}%)',
+                            color: Colors.green.shade700,
+                          );
+                        },
+                      );
+                    case _CaptureState.idle:
+                      return ValueListenableBuilder<String?>(
+                        valueListenable: _captureErrorNotifier,
+                        builder: (context, error, _) {
+                          if (error == null) return const SizedBox.shrink();
+                          return _OverlayBadge(text: error, color: Colors.red.shade700);
+                        },
+                      );
+                  }
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 32,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ValueListenableBuilder<_CaptureState>(
+                valueListenable: _captureStateNotifier,
+                builder: (context, state, _) {
+                  final isIdle = state == _CaptureState.idle;
+                  final isBusy = state == _CaptureState.countdown ||
+                      state == _CaptureState.recording;
+
+                  if (isBusy) {
+                    return ElevatedButton(
+                      onPressed: _cancelDetection,
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                      child: const Text('Batal'),
+                    );
+                  }
+
+                  return ElevatedButton(
+                    onPressed: isIdle && _isModelLoaded ? _startDetection : null,
+                    child: Text(_isModelLoaded ? 'Mulai Deteksi' : 'Memuat model...'),
                   );
                 },
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _OverlayBadge extends StatelessWidget {
+  final String text;
+  final double fontSize;
+  final Color color;
+
+  const _OverlayBadge({
+    required this.text,
+    this.fontSize = 16,
+    this.color = Colors.black87,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: fontSize,
+          fontWeight: FontWeight.bold,
+        ),
       ),
     );
   }
