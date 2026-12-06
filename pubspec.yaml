@@ -34,6 +34,8 @@ flutter:
   assets:
     - assets/introduction_animation/
     - assets/images/
+    - assets/models/model.tflite
+    - assets/models/labels.json
 
   fonts:
     - family: WorkSans
