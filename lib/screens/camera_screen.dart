@@ -151,22 +151,24 @@ class _CameraScreenState extends State<CameraScreen> {
   /// tetap hidup walau sedang idle. Tapi HANYA menambah ke buffer kalau
   /// state == recording.
   void _onLandmarksDetected(List<Hand> hands) {
-    _handCountNotifier.value = hands.length;
+  _handCountNotifier.value = hands.length;
 
-    if (_captureStateNotifier.value != _CaptureState.recording) return;
+  if (_captureStateNotifier.value != _CaptureState.recording) return;
 
-    final featureVector = HandKeypointExtractor.extract(hands);
-    _frameBuffer.add(featureVector);
-    if (hands.isNotEmpty) _framesWithHandDetected++;
-    _bufferProgressNotifier.value = _frameBuffer.length;
+  final isFrontCamera =
+      _controller?.description.lensDirection == CameraLensDirection.front;
+  final featureVector = HandKeypointExtractor.extract(hands, mirrorX: isFrontCamera);
+  _frameBuffer.add(featureVector);
+  if (hands.isNotEmpty) _framesWithHandDetected++;
+  _bufferProgressNotifier.value = _frameBuffer.length;
 
-    if (_frameBuffer.length >= sequenceLength) {
-      final sequence = List<List<double>>.from(_frameBuffer);
-      final detectionRatio = _framesWithHandDetected / sequenceLength;
-      _resetCapture();
-      _processSequence(sequence, detectionRatio);
-    }
+  if (_frameBuffer.length >= sequenceLength) {
+    final sequence = List<List<double>>.from(_frameBuffer);
+    final detectionRatio = _framesWithHandDetected / sequenceLength;
+    _resetCapture();
+    _processSequence(sequence, detectionRatio);
   }
+}
 
   void _startDetection() {
     if (!_isInitialized || !_isModelLoaded) return;
