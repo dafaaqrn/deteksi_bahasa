@@ -196,6 +196,9 @@ void _beginRecording() {
   _bufferProgressNotifier.value = 0;
   _recordingStartTime = DateTime.now();
   _captureStateNotifier.value = _CaptureState.recording;
+
+  _recordingTimer?.cancel();
+  _recordingTimer = Timer(const Duration(milliseconds: recordDurationMs), _finishRecording);
 }
 
   void _cancelDetection() {
