@@ -191,12 +191,15 @@ class _CameraScreenState extends State<CameraScreen> {
     });
   }
 
-  void _beginRecording() {
-    _frameBuffer.clear();
-    _framesWithHandDetected = 0;
-    _bufferProgressNotifier.value = 0;
-    _captureStateNotifier.value = _CaptureState.recording;
-  }
+  DateTime? _recordingStartTime;
+
+void _beginRecording() {
+  _frameBuffer.clear();
+  _framesWithHandDetected = 0;
+  _bufferProgressNotifier.value = 0;
+  _recordingStartTime = DateTime.now();
+  _captureStateNotifier.value = _CaptureState.recording;
+}
 
   void _cancelDetection() {
     _resetCapture();
