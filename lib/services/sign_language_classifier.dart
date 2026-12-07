@@ -1,6 +1,7 @@
 library;
 
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:tflite_flutter/tflite_flutter.dart';
 
@@ -8,6 +9,9 @@ class ClassificationResult {
   final String label;
   final double confidence;
   const ClassificationResult(this.label, this.confidence);
+
+  @override
+  String toString() => '$label (${(confidence * 100).toStringAsFixed(1)}%)';
 }
 
 class SignLanguageClassifier {
@@ -41,9 +45,9 @@ class SignLanguageClassifier {
     _isLoaded = true;
   }
 
-  /// normalizedFrames: hasil dari SequenceNormalizer.normalize(), harus
-  /// berisi TEPAT _sequenceLength frame, masing-masing _numFeatures angka.
-  ClassificationResult classify(List<List<double>> normalizedFrames) {
+  /// Jalankan inferensi mentah, return SEMUA skor (belum di-argmax), supaya
+  /// bisa dipakai baik untuk top-1 (classify) maupun top-K (classifyTopK).
+  List<double> _runRaw(List<List<double>> normalizedFrames) {
     if (!_isLoaded) {
       throw StateError('Panggil load() dulu sebelum classify().');
     }
@@ -53,14 +57,18 @@ class SignLanguageClassifier {
       );
     }
 
-    // Input shape: [1, sequenceLength, numFeatures]
     final input = [normalizedFrames];
-    // Output shape: [1, numClasses]
     final output = [List<double>.filled(_classes.length, 0.0)];
-
     _interpreter.run(input, output);
+    return output[0];
+  }
 
-    final scores = output[0];
+  /// normalizedFrames: hasil dari SequenceNormalizer.normalize(), harus
+  /// berisi TEPAT _sequenceLength frame, masing-masing _numFeatures angka.
+  /// Return prediksi JUARA 1 saja.
+  ClassificationResult classify(List<List<double>> normalizedFrames) {
+    final scores = _runRaw(normalizedFrames);
+
     int bestIdx = 0;
     double bestScore = scores[0];
     for (int i = 1; i < scores.length; i++) {
@@ -70,7 +78,36 @@ class SignLanguageClassifier {
       }
     }
 
-    return ClassificationResult(_classes[bestIdx], bestScore);
+    final result = ClassificationResult(_classes[bestIdx], bestScore);
+
+    if (kDebugMode) {
+      debugPrint('[SignLanguageClassifier] Top-3: '
+          '${classifyTopK(normalizedFrames, k: 3, precomputedScores: scores).join(", ")}');
+    }
+
+    return result;
+  }
+
+  /// Ambil K prediksi teratas, diurutkan dari confidence tertinggi.
+  /// Berguna untuk DIAGNOSIS: kalau jawaban yang benar muncul di top-3
+  /// dengan confidence dekat dengan juara 1, berarti modelnya "hampir benar"
+  /// (indikasi arah sudah tepat, cuma perlu tuning), bukan salah total.
+  List<ClassificationResult> classifyTopK(
+    List<List<double>> normalizedFrames, {
+    int k = 3,
+    List<double>? precomputedScores,
+  }) {
+    final scores = precomputedScores ?? _runRaw(normalizedFrames);
+
+    final indexed = List<MapEntry<int, double>>.generate(
+      scores.length,
+      (i) => MapEntry(i, scores[i]),
+    )..sort((a, b) => b.value.compareTo(a.value));
+
+    return indexed
+        .take(k)
+        .map((e) => ClassificationResult(_classes[e.key], e.value))
+        .toList();
   }
 
   void dispose() {
