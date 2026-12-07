@@ -31,7 +31,8 @@ class _CameraScreenState extends State<CameraScreen> {
   bool _isModelLoaded = false;
 
   static const int sequenceLength = 30;
-  static const int countdownSeconds = 3;
+static const int countdownSeconds = 3;
+static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 1 detik"
   // Sama seperti MIN_DETECTION_RATIO di collect_data.py: kalau tangan
   // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
   // dengan distribusi data yang dipakai melatih model).
