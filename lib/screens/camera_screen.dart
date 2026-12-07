@@ -222,9 +222,12 @@ class _CameraScreenState extends State<CameraScreen> {
       return;
     }
 
-    try {
+        try {
       final normalized = SequenceNormalizer.normalize(sequence);
-      final result = _classifier.classify(normalized);
+      final topK = _classifier.classifyTopK(normalized, k: 3);
+      final result = topK.first;
+
+      debugPrint('[Deteksi] Top-3: ${topK.join(" | ")}');
 
       // Fire-and-forget: logDetection() memang dirancang tidak melempar
       // error, supaya kegagalan jaringan tidak mengganggu hasil di layar.
