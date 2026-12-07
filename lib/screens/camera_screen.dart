@@ -164,14 +164,6 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
   _frameBuffer.add(featureVector);
   if (hands.isNotEmpty) _framesWithHandDetected++;
   _bufferProgressNotifier.value = _frameBuffer.length;
-
-  if (_frameBuffer.length >= sequenceLength) {
-  final elapsed = DateTime.now().difference(_recordingStartTime!);
-  debugPrint('[Deteksi] Durasi rekam 30 frame: ${elapsed.inMilliseconds} ms');
-  final sequence = List<List<double>>.from(_frameBuffer);
-  final detectionRatio = _framesWithHandDetected / sequenceLength;
-  _resetCapture();
-  _processSequence(sequence, detectionRatio);
 }
   }
 
