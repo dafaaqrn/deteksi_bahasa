@@ -225,13 +225,15 @@ void _finishRecording() {
   }
 
   void _resetCapture() {
-    _countdownTimer?.cancel();
-    _countdownTimer = null;
-    _frameBuffer.clear();
-    _framesWithHandDetected = 0;
-    _bufferProgressNotifier.value = 0;
-    _captureStateNotifier.value = _CaptureState.idle;
-  }
+  _countdownTimer?.cancel();
+  _countdownTimer = null;
+  _recordingTimer?.cancel();
+  _recordingTimer = null;
+  _frameBuffer.clear();
+  _framesWithHandDetected = 0;
+  _bufferProgressNotifier.value = 0;
+  _captureStateNotifier.value = _CaptureState.idle;
+}
 
   Future<void> _processSequence(List<List<double>> sequence, double detectionRatio) async {
     _captureStateNotifier.value = _CaptureState.processing;
