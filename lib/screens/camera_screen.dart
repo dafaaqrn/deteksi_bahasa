@@ -163,12 +163,14 @@ class _CameraScreenState extends State<CameraScreen> {
   _bufferProgressNotifier.value = _frameBuffer.length;
 
   if (_frameBuffer.length >= sequenceLength) {
-    final sequence = List<List<double>>.from(_frameBuffer);
-    final detectionRatio = _framesWithHandDetected / sequenceLength;
-    _resetCapture();
-    _processSequence(sequence, detectionRatio);
-  }
+  final elapsed = DateTime.now().difference(_recordingStartTime!);
+  debugPrint('[Deteksi] Durasi rekam 30 frame: ${elapsed.inMilliseconds} ms');
+  final sequence = List<List<double>>.from(_frameBuffer);
+  final detectionRatio = _framesWithHandDetected / sequenceLength;
+  _resetCapture();
+  _processSequence(sequence, detectionRatio);
 }
+  }
 
   void _startDetection() {
     if (!_isInitialized || !_isModelLoaded) return;
