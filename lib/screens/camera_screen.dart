@@ -201,6 +201,25 @@ void _beginRecording() {
   _recordingTimer = Timer(const Duration(milliseconds: recordDurationMs), _finishRecording);
 }
 
+void _finishRecording() {
+  if (_captureStateNotifier.value != _CaptureState.recording) return;
+
+  final elapsed = DateTime.now().difference(_recordingStartTime!);
+  final rawFrames = List<List<double>>.from(_frameBuffer);
+  debugPrint('[Deteksi] Frame mentah tertangkap: ${rawFrames.length} '
+      'dalam ${elapsed.inMilliseconds} ms (target $recordDurationMs ms)');
+
+  final rawDetectionRatio =
+      rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
+
+  _frameBuffer.clear();
+  _bufferProgressNotifier.value = 0;
+  _captureStateNotifier.value = _CaptureState.processing;
+
+  final sequence = SequenceResampler.resample(rawFrames, sequenceLength);
+  _processSequence(sequence, rawDetectionRatio);
+}
+
   void _cancelDetection() {
     _resetCapture();
   }
