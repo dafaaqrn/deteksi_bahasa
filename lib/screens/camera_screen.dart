@@ -43,6 +43,7 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
   int _framesWithHandDetected = 0;
   Timer? _countdownTimer;
   Timer? _resultTimer;
+  Timer? _recordingTimer;
 
   final ValueNotifier<int> _handCountNotifier = ValueNotifier(0);
   final ValueNotifier<_CaptureState> _captureStateNotifier =
