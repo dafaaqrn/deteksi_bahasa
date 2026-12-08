@@ -165,7 +165,7 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
   if (hands.isNotEmpty) _framesWithHandDetected++;
   _bufferProgressNotifier.value = _frameBuffer.length;
 }
-  }
+  
 
   void _startDetection() {
     if (!_isInitialized || !_isModelLoaded) return;
@@ -210,7 +210,9 @@ void _finishRecording() {
       'dalam ${elapsed.inMilliseconds} ms (target $recordDurationMs ms)');
 
   final rawDetectionRatio =
-      rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
+    rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
+debugPrint('[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames.length} '
+    '(${(rawDetectionRatio * 100).toStringAsFixed(0)}%)');
 
   _frameBuffer.clear();
   _bufferProgressNotifier.value = 0;
