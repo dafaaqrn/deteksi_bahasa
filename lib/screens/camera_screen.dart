@@ -32,8 +32,8 @@ class _CameraScreenState extends State<CameraScreen> {
   bool _isModelLoaded = false;
 
   static const int sequenceLength = 30;
-static const int countdownSeconds = 3;
-static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 1 detik"
+  static const int countdownSeconds = 3;
+  static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 1 detik"
   // Sama seperti MIN_DETECTION_RATIO di collect_data.py: kalau tangan
   // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
   // dengan distribusi data yang dipakai melatih model).
@@ -44,6 +44,13 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
   Timer? _countdownTimer;
   Timer? _resultTimer;
   Timer? _recordingTimer;
+
+  // Resolusi ASLI frame kamera (bukan ukuran widget preview), diisi tiap
+  // kali startImageStream menerima frame baru. Dipakai untuk koreksi rasio
+  // aspek di HandKeypointExtractor -- lihat catatan di
+  // hand_keypoint_extractor.dart soal kenapa ini penting.
+  double? _lastImageWidth;
+  double? _lastImageHeight;
 
   final ValueNotifier<int> _handCountNotifier = ValueNotifier(0);
   final ValueNotifier<_CaptureState> _captureStateNotifier =
@@ -113,6 +120,9 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
         _isInitialized = false;
       });
 
+      _lastImageWidth = null;
+      _lastImageHeight = null;
+
       final newController = CameraController(
         _cameras[index],
         ResolutionPreset.medium,
@@ -130,6 +140,10 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
       _landmarkSubscription = newPlugin.landmarkStream.listen(_onLandmarksDetected);
 
       await newController.startImageStream((image) {
+        // Simpan ukuran frame ASLI (bukan ukuran widget preview) setiap
+        // frame -- dipakai _onLandmarksDetected untuk koreksi rasio aspek.
+        _lastImageWidth = image.width.toDouble();
+        _lastImageHeight = image.height.toDouble();
         newPlugin.processFrame(image, 0);
       });
 
@@ -154,18 +168,29 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
   /// tetap hidup walau sedang idle. Tapi HANYA menambah ke buffer kalau
   /// state == recording.
   void _onLandmarksDetected(List<Hand> hands) {
-  _handCountNotifier.value = hands.length;
+    _handCountNotifier.value = hands.length;
 
-  if (_captureStateNotifier.value != _CaptureState.recording) return;
+    if (_captureStateNotifier.value != _CaptureState.recording) return;
 
-  final isFrontCamera =
-      _controller?.description.lensDirection == CameraLensDirection.front;
-  final featureVector = HandKeypointExtractor.extract(hands, mirrorX: isFrontCamera);
-  _frameBuffer.add(featureVector);
-  if (hands.isNotEmpty) _framesWithHandDetected++;
-  _bufferProgressNotifier.value = _frameBuffer.length;
-}
-  
+    final imageWidth = _lastImageWidth;
+    final imageHeight = _lastImageHeight;
+    // Kalau ukuran frame belum sempat terisi (seharusnya tidak terjadi
+    // setelah stream jalan, tapi dijaga untuk keamanan), lewati frame ini
+    // daripada mengirim koreksi aspek yang salah ke model.
+    if (imageWidth == null || imageHeight == null) return;
+
+    final isFrontCamera =
+        _controller?.description.lensDirection == CameraLensDirection.front;
+    final featureVector = HandKeypointExtractor.extract(
+      hands,
+      mirrorX: isFrontCamera,
+      imageWidth: imageWidth,
+      imageHeight: imageHeight,
+    );
+    _frameBuffer.add(featureVector);
+    if (hands.isNotEmpty) _framesWithHandDetected++;
+    _bufferProgressNotifier.value = _frameBuffer.length;
+  }
 
   void _startDetection() {
     if (!_isInitialized || !_isModelLoaded) return;
@@ -190,52 +215,52 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
 
   DateTime? _recordingStartTime;
 
-void _beginRecording() {
-  _frameBuffer.clear();
-  _framesWithHandDetected = 0;
-  _bufferProgressNotifier.value = 0;
-  _recordingStartTime = DateTime.now();
-  _captureStateNotifier.value = _CaptureState.recording;
+  void _beginRecording() {
+    _frameBuffer.clear();
+    _framesWithHandDetected = 0;
+    _bufferProgressNotifier.value = 0;
+    _recordingStartTime = DateTime.now();
+    _captureStateNotifier.value = _CaptureState.recording;
 
-  _recordingTimer?.cancel();
-  _recordingTimer = Timer(const Duration(milliseconds: recordDurationMs), _finishRecording);
-}
+    _recordingTimer?.cancel();
+    _recordingTimer = Timer(const Duration(milliseconds: recordDurationMs), _finishRecording);
+  }
 
-void _finishRecording() {
-  if (_captureStateNotifier.value != _CaptureState.recording) return;
+  void _finishRecording() {
+    if (_captureStateNotifier.value != _CaptureState.recording) return;
 
-  final elapsed = DateTime.now().difference(_recordingStartTime!);
-  final rawFrames = List<List<double>>.from(_frameBuffer);
-  debugPrint('[Deteksi] Frame mentah tertangkap: ${rawFrames.length} '
-      'dalam ${elapsed.inMilliseconds} ms (target $recordDurationMs ms)');
+    final elapsed = DateTime.now().difference(_recordingStartTime!);
+    final rawFrames = List<List<double>>.from(_frameBuffer);
+    debugPrint('[Deteksi] Frame mentah tertangkap: ${rawFrames.length} '
+        'dalam ${elapsed.inMilliseconds} ms (target $recordDurationMs ms)');
 
-  final rawDetectionRatio =
-    rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
-debugPrint('[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames.length} '
-    '(${(rawDetectionRatio * 100).toStringAsFixed(0)}%)');
+    final rawDetectionRatio =
+        rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
+    debugPrint('[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames.length} '
+        '(${(rawDetectionRatio * 100).toStringAsFixed(0)}%)');
 
-  _frameBuffer.clear();
-  _bufferProgressNotifier.value = 0;
-  _captureStateNotifier.value = _CaptureState.processing;
+    _frameBuffer.clear();
+    _bufferProgressNotifier.value = 0;
+    _captureStateNotifier.value = _CaptureState.processing;
 
-  final sequence = SequenceResampler.resample(rawFrames, sequenceLength);
-  _processSequence(sequence, rawDetectionRatio);
-}
+    final sequence = SequenceResampler.resample(rawFrames, sequenceLength);
+    _processSequence(sequence, rawDetectionRatio);
+  }
 
   void _cancelDetection() {
     _resetCapture();
   }
 
   void _resetCapture() {
-  _countdownTimer?.cancel();
-  _countdownTimer = null;
-  _recordingTimer?.cancel();
-  _recordingTimer = null;
-  _frameBuffer.clear();
-  _framesWithHandDetected = 0;
-  _bufferProgressNotifier.value = 0;
-  _captureStateNotifier.value = _CaptureState.idle;
-}
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    _frameBuffer.clear();
+    _framesWithHandDetected = 0;
+    _bufferProgressNotifier.value = 0;
+    _captureStateNotifier.value = _CaptureState.idle;
+  }
 
   Future<void> _processSequence(List<List<double>> sequence, double detectionRatio) async {
     _captureStateNotifier.value = _CaptureState.processing;
@@ -248,7 +273,7 @@ debugPrint('[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames
       return;
     }
 
-        try {
+    try {
       final normalized = SequenceNormalizer.normalize(sequence);
       final topK = _classifier.classifyTopK(normalized, k: 3);
       final result = topK.first;
