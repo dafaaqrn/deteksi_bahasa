@@ -130,7 +130,7 @@ static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 
       _landmarkSubscription = newPlugin.landmarkStream.listen(_onLandmarksDetected);
 
       await newController.startImageStream((image) {
-        newPlugin.processFrame(image, newController.description.sensorOrientation);
+        newPlugin.processFrame(image, 0);
       });
 
       if (!mounted) return;
