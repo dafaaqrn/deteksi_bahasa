@@ -7,6 +7,8 @@ import '../services/hand_keypoint_extractor.dart';
 import '../services/sequence_normalizer.dart';
 import '../services/sign_language_classifier.dart';
 import '../services/sequence_resampler.dart';
+import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
 
 enum _CaptureState { idle, countdown, recording, processing, result }
 
