@@ -36,6 +36,7 @@ flutter:
     - assets/images/
     - assets/models/model.tflite
     - assets/models/labels.json
+    - assets/debug/sample_halo.json
 
   fonts:
     - family: WorkSans
