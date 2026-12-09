@@ -168,6 +168,11 @@ class _CameraScreenState extends State<CameraScreen> {
   void _onLandmarksDetected(List<Hand> hands) {
     _handCountNotifier.value = hands.length;
 
+    if (hands.isNotEmpty) {
+      final wrist = hands.first.landmarks[0];
+      debugPrint('[Deteksi] Wrist mentah: x=${wrist.x}, y=${wrist.y}, z=${wrist.z}');
+    }
+
     if (_captureStateNotifier.value != _CaptureState.recording) return;
 
     final imageWidth = _lastImageWidth;
