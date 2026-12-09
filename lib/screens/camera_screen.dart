@@ -140,12 +140,10 @@ class _CameraScreenState extends State<CameraScreen> {
       _landmarkSubscription = newPlugin.landmarkStream.listen(_onLandmarksDetected);
 
       await newController.startImageStream((image) {
-        // Simpan ukuran frame ASLI (bukan ukuran widget preview) setiap
-        // frame -- dipakai _onLandmarksDetected untuk koreksi rasio aspek.
-        _lastImageWidth = image.width.toDouble();
-        _lastImageHeight = image.height.toDouble();
-        newPlugin.processFrame(image, 0);
-      });
+  _lastImageWidth = image.width.toDouble();
+  _lastImageHeight = image.height.toDouble();
+  newPlugin.processFrame(image, newController.description.sensorOrientation);
+});
 
       if (!mounted) return;
       setState(() {
