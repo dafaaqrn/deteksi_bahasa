@@ -267,6 +267,25 @@ class _CameraScreenState extends State<CameraScreen> {
     _captureStateNotifier.value = _CaptureState.idle;
   }
 
+    Future<void> _runDebugSampleTest() async {
+    try {
+      final jsonStr = await rootBundle.loadString('assets/debug/sample_halo.json');
+      final raw = json.decode(jsonStr) as List<dynamic>;
+      final sequence = raw
+          .map<List<double>>((frame) => (frame as List<dynamic>)
+              .map((v) => (v as num).toDouble())
+              .toList())
+          .toList();
+
+      debugPrint('[DEBUG TES] Shape: ${sequence.length} frame x ${sequence[0].length} fitur');
+
+      final topK = _classifier.classifyTopK(sequence, k: 3);
+      debugPrint('[DEBUG TES] Harusnya: halo | Top-3: ${topK.join(" | ")}');
+    } catch (e) {
+      debugPrint('[DEBUG TES] Error: $e');
+    }
+  }
+
   Future<void> _processSequence(List<List<double>> sequence, double detectionRatio) async {
     _captureStateNotifier.value = _CaptureState.processing;
 
