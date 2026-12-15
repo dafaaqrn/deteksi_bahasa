@@ -375,9 +375,13 @@ class _CameraScreenState extends State<CameraScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Deteksi Bahasa Isyarat'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.science),
+            onPressed: _runDebugSampleTest,
+          ),
           IconButton(
             icon: const Icon(Icons.cameraswitch),
             onPressed: _switchCamera,
