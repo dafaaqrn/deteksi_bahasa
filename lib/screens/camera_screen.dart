@@ -299,6 +299,8 @@ class _CameraScreenState extends State<CameraScreen> {
 
     try {
       final normalized = SequenceNormalizer.normalize(sequence);
+      debugPrint('[DEBUG TES] Live normalized (frame 0): ${normalized[0]}');
+      debugPrint('[DEBUG TES] Live normalized (frame 15): ${normalized[15]}');
       final topK = _classifier.classifyTopK(normalized, k: 3);
       final result = topK.first;
 
