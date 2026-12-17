@@ -142,9 +142,11 @@ class _CameraScreenState extends State<CameraScreen> {
       _landmarkSubscription = newPlugin.landmarkStream.listen(_onLandmarksDetected);
 
       await newController.startImageStream((image) {
-  _lastImageWidth = image.width.toDouble();
-  _lastImageHeight = image.height.toDouble();
-  newPlugin.processFrame(image, newController.description.sensorOrientation);
+  final rot = newController.description.sensorOrientation;
+  final rotated = rot == 90 || rot == 270; // frame diputar ke portrait
+  _lastImageWidth = (rotated ? image.height : image.width).toDouble();
+  _lastImageHeight = (rotated ? image.width : image.height).toDouble();
+  newPlugin.processFrame(image, rot);
 });
 
       if (!mounted) return;
