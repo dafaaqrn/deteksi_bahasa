@@ -175,6 +175,10 @@ class _CameraScreenState extends State<CameraScreen> {
       debugPrint('[Deteksi] Wrist mentah: x=${wrist.x}, y=${wrist.y}, z=${wrist.z}');
     }
 
+    if (_captureStateNotifier.value == _CaptureState.recording) {
+      debugPrint('[DEBUG TES] Jumlah tangan: ${hands.length}');
+    }
+
     if (_captureStateNotifier.value != _CaptureState.recording) return;
 
     final imageWidth = _lastImageWidth;
