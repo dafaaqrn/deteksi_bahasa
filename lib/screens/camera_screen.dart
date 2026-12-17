@@ -35,7 +35,7 @@ class _CameraScreenState extends State<CameraScreen> {
 
   static const int sequenceLength = 30;
   static const int countdownSeconds = 3;
-  static const int recordDurationMs = 1000; // match asumsi training: "30 frame ~ 1 detik"
+  static const int recordDurationMs = 1770; // match asumsi training: "30 frame ~ 1 detik"
   // Sama seperti MIN_DETECTION_RATIO di collect_data.py: kalau tangan
   // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
   // dengan distribusi data yang dipakai melatih model).
@@ -55,6 +55,7 @@ class _CameraScreenState extends State<CameraScreen> {
   double? _lastImageHeight;
 
   final ValueNotifier<int> _handCountNotifier = ValueNotifier(0);
+  final ValueNotifier<String> _wristDebugNotifier = ValueNotifier('-');
   final ValueNotifier<_CaptureState> _captureStateNotifier =
       ValueNotifier(_CaptureState.idle);
   final ValueNotifier<int> _bufferProgressNotifier = ValueNotifier(0);
@@ -173,9 +174,12 @@ class _CameraScreenState extends State<CameraScreen> {
     _handCountNotifier.value = hands.length;
 
     if (hands.isNotEmpty) {
-      final wrist = hands.first.landmarks[0];
-      debugPrint('[Deteksi] Wrist mentah: x=${wrist.x}, y=${wrist.y}, z=${wrist.z}');
-    }
+  final w = hands.first.landmarks[0];
+  _wristDebugNotifier.value =
+      'x=${w.x.toStringAsFixed(2)}  y=${w.y.toStringAsFixed(2)}';
+} else {
+  _wristDebugNotifier.value = '-';
+}
 
     if (_captureStateNotifier.value == _CaptureState.recording) {
       debugPrint('[DEBUG TES] Jumlah tangan: ${hands.length}');
@@ -355,6 +359,7 @@ class _CameraScreenState extends State<CameraScreen> {
     _countdownValueNotifier.dispose();
     _resultNotifier.dispose();
     _captureErrorNotifier.dispose();
+    _wristDebugNotifier.dispose();
     super.dispose();
   }
 
@@ -413,14 +418,33 @@ class _CameraScreenState extends State<CameraScreen> {
                 color: Colors.black54,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: ValueListenableBuilder<int>(
-                valueListenable: _handCountNotifier,
-                builder: (context, handCount, _) {
-                  return Text(
-                    'Tangan terdeteksi: $handCount',
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  );
-                },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ValueListenableBuilder<int>(
+                    valueListenable: _handCountNotifier,
+                    builder: (context, handCount, _) {
+                      return Text(
+                        'Tangan terdeteksi: $handCount',
+                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      );
+                    },
+                  ),
+                  ValueListenableBuilder<String>(
+                    valueListenable: _wristDebugNotifier,
+                    builder: (context, text, _) {
+                      return Text(
+                        'Wrist: $text',
+                        style: const TextStyle(
+                          color: Colors.yellow,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ),
