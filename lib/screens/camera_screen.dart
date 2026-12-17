@@ -176,7 +176,7 @@ class _CameraScreenState extends State<CameraScreen> {
     if (hands.isNotEmpty) {
   final w = hands.first.landmarks[0];
   _wristDebugNotifier.value =
-      'x=${w.x.toStringAsFixed(2)}  y=${w.y.toStringAsFixed(2)}';
+      'x=${(1 - w.y).toStringAsFixed(2)}  y=${(1 - w.x).toStringAsFixed(2)}';
 } else {
   _wristDebugNotifier.value = '-';
 }
@@ -198,7 +198,6 @@ class _CameraScreenState extends State<CameraScreen> {
         _controller?.description.lensDirection == CameraLensDirection.front;
     final featureVector = HandKeypointExtractor.extract(
       hands,
-      mirrorX: isFrontCamera,
       imageWidth: imageWidth,
       imageHeight: imageHeight,
     );
