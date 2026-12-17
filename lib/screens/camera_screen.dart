@@ -40,6 +40,7 @@ class _CameraScreenState extends State<CameraScreen> {
   // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
   // dengan distribusi data yang dipakai melatih model).
   static const double minDetectionRatio = 0.5;
+  static const double minConfidence = 0.6;
 
   final List<List<double>> _frameBuffer = [];
   int _framesWithHandDetected = 0;
@@ -314,6 +315,13 @@ class _CameraScreenState extends State<CameraScreen> {
       final result = topK.first;
 
       debugPrint('[Deteksi] Top-3: ${topK.join(" | ")}');
+      if (result.confidence < minConfidence) {
+        _captureErrorNotifier.value =
+            'Kurang yakin (${result.label} ${(result.confidence * 100).toStringAsFixed(0)}%). '
+            'Ulangi gerakan, pastikan seluruh tangan terlihat.';
+        _captureStateNotifier.value = _CaptureState.idle;
+        return;
+      }
 
       // Fire-and-forget: logDetection() memang dirancang tidak melempar
       // error, supaya kegagalan jaringan tidak mengganggu hasil di layar.
