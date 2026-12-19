@@ -7,8 +7,6 @@ import '../services/hand_keypoint_extractor.dart';
 import '../services/sequence_normalizer.dart';
 import '../services/sign_language_classifier.dart';
 import '../services/sequence_resampler.dart';
-import 'dart:convert';
-import 'package:flutter/services.dart' show rootBundle;
 
 enum _CaptureState { idle, countdown, recording, processing, result }
 
@@ -35,12 +33,23 @@ class _CameraScreenState extends State<CameraScreen> {
 
   static const int sequenceLength = 30;
   static const int countdownSeconds = 3;
-  static const int recordDurationMs = 1770; // match asumsi training: "30 frame ~ 1 detik"
+
+  // Hasil ukur scripts/ukur_durasi.py: 30 frame saat rekam dataset di
+  // laptop butuh ~1,77 detik (bukan 1 detik).
+  static const int recordDurationMs = 1770;
+
   // Sama seperti MIN_DETECTION_RATIO di collect_data.py: kalau tangan
   // terdeteksi di kurang dari separuh frame, sequence ditolak (konsisten
   // dengan distribusi data yang dipakai melatih model).
   static const double minDetectionRatio = 0.5;
+
+  // Hasil dengan confidence di bawah ini tidak ditampilkan dan tidak
+  // disimpan ke riwayat.
   static const double minConfidence = 0.6;
+
+  // Selisih minimal confidence kandidat 1 dan kandidat 2. Hasil ditolak
+  // kalau selisihnya lebih kecil dari ini. 0.0 = pengecekan selisih mati.
+  static const double minMargin = 0.0;
 
   final List<List<double>> _frameBuffer = [];
   int _framesWithHandDetected = 0;
@@ -48,20 +57,20 @@ class _CameraScreenState extends State<CameraScreen> {
   Timer? _resultTimer;
   Timer? _recordingTimer;
 
-  // Resolusi ASLI frame kamera (bukan ukuran widget preview), diisi tiap
-  // kali startImageStream menerima frame baru. Dipakai untuk koreksi rasio
-  // aspek di HandKeypointExtractor -- lihat catatan di
-  // hand_keypoint_extractor.dart soal kenapa ini penting.
+  // Ukuran frame kamera dalam orientasi LAYAR (portrait), diisi tiap kali
+  // startImageStream menerima frame baru. Dipakai untuk koreksi rasio
+  // aspek di HandKeypointExtractor.
   double? _lastImageWidth;
   double? _lastImageHeight;
 
   final ValueNotifier<int> _handCountNotifier = ValueNotifier(0);
-  final ValueNotifier<String> _wristDebugNotifier = ValueNotifier('-');
   final ValueNotifier<_CaptureState> _captureStateNotifier =
       ValueNotifier(_CaptureState.idle);
   final ValueNotifier<int> _bufferProgressNotifier = ValueNotifier(0);
-  final ValueNotifier<int> _countdownValueNotifier = ValueNotifier(countdownSeconds);
-  final ValueNotifier<ClassificationResult?> _resultNotifier = ValueNotifier(null);
+  final ValueNotifier<int> _countdownValueNotifier =
+      ValueNotifier(countdownSeconds);
+  final ValueNotifier<ClassificationResult?> _resultNotifier =
+      ValueNotifier(null);
   final ValueNotifier<String?> _captureErrorNotifier = ValueNotifier(null);
 
   @override
@@ -141,15 +150,16 @@ class _CameraScreenState extends State<CameraScreen> {
         delegate: HandLandmarkerDelegate.cpu,
       );
 
-      _landmarkSubscription = newPlugin.landmarkStream.listen(_onLandmarksDetected);
+      _landmarkSubscription =
+          newPlugin.landmarkStream.listen(_onLandmarksDetected);
 
       await newController.startImageStream((image) {
-  final rot = newController.description.sensorOrientation;
-  final rotated = rot == 90 || rot == 270; // frame diputar ke portrait
-  _lastImageWidth = (rotated ? image.height : image.width).toDouble();
-  _lastImageHeight = (rotated ? image.width : image.height).toDouble();
-  newPlugin.processFrame(image, rot);
-});
+        final rot = newController.description.sensorOrientation;
+        final rotated = rot == 90 || rot == 270; // frame diputar ke portrait
+        _lastImageWidth = (rotated ? image.height : image.width).toDouble();
+        _lastImageHeight = (rotated ? image.width : image.height).toDouble();
+        newPlugin.processFrame(image, rot);
+      });
 
       if (!mounted) return;
       setState(() {
@@ -174,18 +184,6 @@ class _CameraScreenState extends State<CameraScreen> {
   void _onLandmarksDetected(List<Hand> hands) {
     _handCountNotifier.value = hands.length;
 
-    if (hands.isNotEmpty) {
-  final w = hands.first.landmarks[0];
-  _wristDebugNotifier.value =
-      'x=${(1 - w.y).toStringAsFixed(2)}  y=${(1 - w.x).toStringAsFixed(2)}';
-} else {
-  _wristDebugNotifier.value = '-';
-}
-
-    if (_captureStateNotifier.value == _CaptureState.recording) {
-      debugPrint('[DEBUG TES] Jumlah tangan: ${hands.length}');
-    }
-
     if (_captureStateNotifier.value != _CaptureState.recording) return;
 
     final imageWidth = _lastImageWidth;
@@ -195,8 +193,6 @@ class _CameraScreenState extends State<CameraScreen> {
     // daripada mengirim koreksi aspek yang salah ke model.
     if (imageWidth == null || imageHeight == null) return;
 
-    final isFrontCamera =
-        _controller?.description.lensDirection == CameraLensDirection.front;
     final featureVector = HandKeypointExtractor.extract(
       hands,
       imageWidth: imageWidth,
@@ -238,7 +234,10 @@ class _CameraScreenState extends State<CameraScreen> {
     _captureStateNotifier.value = _CaptureState.recording;
 
     _recordingTimer?.cancel();
-    _recordingTimer = Timer(const Duration(milliseconds: recordDurationMs), _finishRecording);
+    _recordingTimer = Timer(
+      const Duration(milliseconds: recordDurationMs),
+      _finishRecording,
+    );
   }
 
   void _finishRecording() {
@@ -251,7 +250,8 @@ class _CameraScreenState extends State<CameraScreen> {
 
     final rawDetectionRatio =
         rawFrames.isEmpty ? 0.0 : _framesWithHandDetected / rawFrames.length;
-    debugPrint('[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames.length} '
+    debugPrint(
+        '[Deteksi] Rasio deteksi tangan: $_framesWithHandDetected/${rawFrames.length} '
         '(${(rawDetectionRatio * 100).toStringAsFixed(0)}%)');
 
     _frameBuffer.clear();
@@ -277,26 +277,8 @@ class _CameraScreenState extends State<CameraScreen> {
     _captureStateNotifier.value = _CaptureState.idle;
   }
 
-    Future<void> _runDebugSampleTest() async {
-    try {
-      final jsonStr = await rootBundle.loadString('assets/debug/sample_halo.json');
-      final raw = json.decode(jsonStr) as List<dynamic>;
-      final sequence = raw
-          .map<List<double>>((frame) => (frame as List<dynamic>)
-              .map((v) => (v as num).toDouble())
-              .toList())
-          .toList();
-
-      debugPrint('[DEBUG TES] Shape: ${sequence.length} frame x ${sequence[0].length} fitur');
-
-      final topK = _classifier.classifyTopK(sequence, k: 3);
-      debugPrint('[DEBUG TES] Harusnya: halo | Top-3: ${topK.join(" | ")}');
-    } catch (e) {
-      debugPrint('[DEBUG TES] Error: $e');
-    }
-  }
-
-  Future<void> _processSequence(List<List<double>> sequence, double detectionRatio) async {
+  Future<void> _processSequence(
+      List<List<double>> sequence, double detectionRatio) async {
     _captureStateNotifier.value = _CaptureState.processing;
 
     if (detectionRatio < minDetectionRatio) {
@@ -309,13 +291,16 @@ class _CameraScreenState extends State<CameraScreen> {
 
     try {
       final normalized = SequenceNormalizer.normalize(sequence);
-      debugPrint('[DEBUG TES] Live normalized (frame 0): ${normalized[0]}');
-      debugPrint('[DEBUG TES] Live normalized (frame 15): ${normalized[15]}');
       final topK = _classifier.classifyTopK(normalized, k: 3);
       final result = topK.first;
 
       debugPrint('[Deteksi] Top-3: ${topK.join(" | ")}');
-      if (result.confidence < minConfidence) {
+
+      // Selisih confidence kandidat 1 vs kandidat 2 (1.0 kalau cuma ada 1).
+      final margin =
+          topK.length > 1 ? result.confidence - topK[1].confidence : 1.0;
+
+      if (result.confidence < minConfidence || margin < minMargin) {
         _captureErrorNotifier.value =
             'Kurang yakin (${result.label} ${(result.confidence * 100).toStringAsFixed(0)}%). '
             'Ulangi gerakan, pastikan seluruh tangan terlihat.';
@@ -354,6 +339,7 @@ class _CameraScreenState extends State<CameraScreen> {
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _recordingTimer?.cancel();
     _resultTimer?.cancel();
     _landmarkSubscription?.cancel();
     _controller?.stopImageStream();
@@ -366,7 +352,6 @@ class _CameraScreenState extends State<CameraScreen> {
     _countdownValueNotifier.dispose();
     _resultNotifier.dispose();
     _captureErrorNotifier.dispose();
-    _wristDebugNotifier.dispose();
     super.dispose();
   }
 
@@ -395,13 +380,9 @@ class _CameraScreenState extends State<CameraScreen> {
     }
 
     return Scaffold(
-            appBar: AppBar(
+      appBar: AppBar(
         title: const Text('Deteksi Bahasa Isyarat'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.science),
-            onPressed: _runDebugSampleTest,
-          ),
           IconButton(
             icon: const Icon(Icons.cameraswitch),
             onPressed: _switchCamera,
@@ -425,33 +406,14 @@ class _CameraScreenState extends State<CameraScreen> {
                 color: Colors.black54,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ValueListenableBuilder<int>(
-                    valueListenable: _handCountNotifier,
-                    builder: (context, handCount, _) {
-                      return Text(
-                        'Tangan terdeteksi: $handCount',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
-                      );
-                    },
-                  ),
-                  ValueListenableBuilder<String>(
-                    valueListenable: _wristDebugNotifier,
-                    builder: (context, text, _) {
-                      return Text(
-                        'Wrist: $text',
-                        style: const TextStyle(
-                          color: Colors.yellow,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      );
-                    },
-                  ),
-                ],
+              child: ValueListenableBuilder<int>(
+                valueListenable: _handCountNotifier,
+                builder: (context, handCount, _) {
+                  return Text(
+                    'Tangan terdeteksi: $handCount',
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  );
+                },
               ),
             ),
           ),
@@ -499,7 +461,8 @@ class _CameraScreenState extends State<CameraScreen> {
                         valueListenable: _captureErrorNotifier,
                         builder: (context, error, _) {
                           if (error == null) return const SizedBox.shrink();
-                          return _OverlayBadge(text: error, color: Colors.red.shade700);
+                          return _OverlayBadge(
+                              text: error, color: Colors.red.shade700);
                         },
                       );
                   }
@@ -522,14 +485,17 @@ class _CameraScreenState extends State<CameraScreen> {
                   if (isBusy) {
                     return ElevatedButton(
                       onPressed: _cancelDetection,
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red),
                       child: const Text('Batal'),
                     );
                   }
 
                   return ElevatedButton(
-                    onPressed: isIdle && _isModelLoaded ? _startDetection : null,
-                    child: Text(_isModelLoaded ? 'Mulai Deteksi' : 'Memuat model...'),
+                    onPressed:
+                        isIdle && _isModelLoaded ? _startDetection : null,
+                    child: Text(
+                        _isModelLoaded ? 'Mulai Deteksi' : 'Memuat model...'),
                   );
                 },
               ),
